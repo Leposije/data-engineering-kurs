@@ -1,0 +1,179 @@
+
+version: 2
+
+models:
+  # Domaci 17.2
+
+  - name: fact_mesecne_dostave_po_zoni
+    description: >
+      Jedan red = jedan mesec i jedna zona preuzimanja. Materijalizacija je incremental
+      (merge): prvi run napravi celu tabelu iz fact_dostave. Svaki sledeci run ponovo
+      izracuna samo poslednji mesec koji se vec nalazi u tabeli, dodaju se noviji pa merge po kljucu
+      (mesec_key, zona_key) azurira postojece redove i dodaje nove. Ponovno pokretanje zato
+      ne pravi duplikate.
+    columns:
+      - name: mesec_key
+        description: "Mesec preuzimanja u formatu YYYY-MM."
+      - name: zona_key
+        description: "Zona preuzimanja; spaja se sa dim_zona.zona_key."
+      - name: broj_dostava
+        description: "Ukupan broj dostava u tom mesecu i zoni."
+      - name: ukupna_udaljenost_km
+        description: "Zbir predjenih kilometara svih dostava, u kilometrima."
+      - name: prosecna_udaljenost_km
+        description: "Prosecna udaljenost jedne dostave, u kilometrima, zaokruzeno na dve decimale."
+
+  - name: agg_dostave_po_nacinu_placanja
+    description: "Jedan red = jedan nacin placanja. View: racuna se pri svakom upitu, pa je uvek aktuelan."
+    columns:
+      - name: payment_type
+        description: "Nacin placanja: '1' kartica, '2' pouzece, '3' ostalo."
+      - name: broj_dostava
+        description: "Broj dostava sa tim nacinom placanja."
+      - name: ukupna_vrednost
+        description: "Zbir order_value, u dinarima."
+      - name: prosecna_vrednost_dostave
+        description: "Prosecan order_value jedne dostave, u dinarima."
+      - name: procenat_u_ukupnom_broju
+        description: "Udeo ovog nacina placanja u ukupnom broju dostava, u procentima."
+
+  - name: agg_vrednost_po_sluzbi
+    description: "Jedan red = jedna kurirska sluzba. Pored ukupnih brojki prikazuje dostave za zone 1, 2 i 3."
+    columns:
+      - name: naziv
+        description: "Naziv kurirske sluzbe."
+      - name: ukupno_dostava
+        description: "Ukupan broj dostava sluzbe."
+      - name: ukupno_naplaceno
+        description: "Zbir delivery_fee, cene dostave koju su platili kupci, u dinarima."
+      - name: zona_1
+        description: "Broj dostava preuzetih u zoni 1."
+      - name: zona_2
+        description: "Broj dostava preuzetih u zoni 2."
+      - name: zona_3
+        description: "Broj dostava preuzetih u zoni 3."
+
+  - name: agg_dostave_po_zoni
+    description: "Jedan red = jedna zona preuzimanja. Ako je samo_skupi_paketi = true, ulaze samo dostave sa order_value vecim od 1000."
+    columns:
+      - name: zona_key
+        description: "Zona preuzimanja; spaja se sa dim_zona.zona_key."
+      - name: broj_dostava
+        description: "Broj dostava u zoni (po filteru iz opisa modela)."
+      - name: prosecna_vrednost_dostave
+        description: "Prosecan order_value jedne dostave, u dinarima."
+      - name: prosecno_trajanje_min
+        description: "Prosecno trajanje dostave, u minutima."
+
+  # Domaci 18.1
+
+  - name: fact_dnevni_pregled_po_nacinu_placanja
+    description: "Jedan red = jedan dan i jedan nacin placanja. Incremental (merge): svaki run ponovo obradi poslednja dva dana."
+    columns:
+      - name: datum_key
+        description: "Dan preuzimanja."
+        data_tests:
+          - not_null
+      - name: payment_type
+        description: "Nacin placanja: '1' kartica, '2' pouzece, '3' ostalo."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["1", "2", "3"]
+              config:
+                severity: warn
+      - name: broj_dostava
+        description: "Broj dostava tog dana sa tim nacinom placanja."
+      - name: ukupna_vrednost
+        description: "Zbir order_value."
+      - name: prosecna_vrednost
+        description: "Prosecan order_value."
+
+  # Deo od PRI + deo sa vezbi
+
+  - name: fact_dostave
+    description: "Jedan red = jedna dostava. Spaja se sa dim_zona i dim_kurirska_sluzba."
+    columns:
+      - name: delivery_id
+        description: "Jedinstveni broj dostave."
+        data_tests:         # Provera unique and not null
+          - unique
+          - not_null
+      - name: datum_key
+        description: "Dan kada je paket preuzet."
+      - name: sluzba_key
+        description: "Kurirska sluzba; spaja se sa dim_kurirska_sluzba.sluzba_key."
+      - name: pickup_zona_key
+        description: "Zona preuzimanja; spaja se sa dim_zona.zona_key."
+      - name: dropoff_zona_key
+        description: "Zona isporuke; spaja se sa dim_zona.zona_key."
+      - name: payment_type
+        description: "Nacin placanja: '1' kartica, '2' pouzece, '3' ostalo."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["1", "2", "3"]
+              config:
+                severity: warn
+      - name: package_count
+        description: "Broj paketa u dostavi."
+      - name: delivery_fee
+        description: "Cena dostave koju placa kupac, u dinarima."
+      - name: delivery_distance
+        description: "Predjeni put od preuzimanja do isporuke, u kilometrima."
+      - name: order_value
+        description: "Vrednost porudzbine u paketu, u dinarima."
+      - name: trajanje_min
+        description: "Koliko je dostava trajala, u minutima."
+      - name: kasni
+        description: "1 ako je dostava trajala duze od obecanog vremena sluzbe, inace 0."
+
+  - name: fact_dnevne_dostave_po_sluzbi
+    description: "Jedan red = jedan dan i jedna sluzba. Incremental: svaki run obradi samo dane od poslednjeg dana u tabeli."
+    columns:
+      - name: datum_key
+        description: "Dan preuzimanja."
+      - name: sluzba_key
+        description: "Kurirska sluzba; spaja se sa dim_kurirska_sluzba.sluzba_key."
+      - name: broj_dostava
+        description: "Koliko dostava je sluzba imala tog dana."
+      - name: broj_kasnih
+        description: "Koliko od tih dostava je kasnilo (kasni = 1)."
+      - name: ukupna_vrednost
+        description: "Zbir order_value za taj dan i tu sluzbu."
+      - name: prosek_trajanja_h
+        description: "Prosecno trajanje dostave, u satima, jedna decimala."
+
+  - name: fact_dnevno_placanje
+    description: "Jedan red = jedan dan. Koliko je naplaceno po nacinu placanja."
+    columns:
+      - name: datum_key
+        description: "Dan preuzimanja."
+      - name: vrednost_1
+        description: "Zbir order_value za dostave sa payment_type = '1'."
+      - name: vrednost_2
+        description: "Zbir order_value za dostave sa payment_type = '2'."
+      - name: vrednost_3
+        description: "Zbir order_value za dostave sa payment_type = '3'."
+      - name: broj_dostava
+        description: "Ukupan broj dostava tog dana."
+
+  - name: agg_kasnjenje_po_regionu
+    description: "Jedan red = jedan region zone preuzimanja."
+    config:
+      materialized: view
+
+  - name: dim_zona
+    columns:
+      - name: zona_key
+        data_tests:    # Provera unique and not null
+          - unique
+          - not_null
+
+  - name: dim_kurirska_sluzba
+    columns:
+      - name: sluzba_key   # Provera unique and not null
+        data_tests:
+          - unique
+          - not_null
